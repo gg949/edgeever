@@ -1,22 +1,27 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, Modal, StyleSheet, View } from "react-native";
+import { Modal, StyleSheet, View } from "react-native";
 import { ActivityIndicator, Download, FileText, MoreHorizontal, Pencil, Share2, Trash2, X } from "./icons";
-import { Pressable, Text, TextInput } from "./LocalizedText";
+import { Alert, Pressable, Text, TextInput } from "./LocalizedText";
 import {
+  formatMobileAttachmentCacheSize,
+  formatMobileResourceErrorMessage,
   MobileResourceCancelledError,
+  MobileResourceDownloadError,
   type MobileAttachmentTarget,
+  type MobileResourceDownloadProgress,
   type MobileResourceTarget,
+  type MobileResourceTransferHooks,
 } from "../lib/mobile-attachments";
-import { useMobileLocale } from "../lib/mobile-locale";
+import { useMobileLocale, getMobileCatalog } from "../lib/mobile-locale";
 import { useMobileTheme } from "../lib/mobile-theme";
 
 type MobileResourceActionsProps = {
   canMutate: boolean;
   onClose: () => void;
   onDelete: (target: MobileResourceTarget) => Promise<void>;
-  onDownload: (target: MobileResourceTarget) => Promise<void>;
+  onDownload: (target: MobileResourceTarget, hooks?: MobileResourceTransferHooks) => Promise<void>;
   onRename: (target: MobileResourceTarget, filename: string) => Promise<void>;
-  onSaveAs: (target: MobileResourceTarget) => Promise<void>;
+  onSaveAs: (target: MobileResourceTarget, hooks?: MobileResourceTransferHooks) => Promise<void>;
   target: MobileResourceTarget | null;
 };
 
@@ -33,6 +38,9 @@ const copy = {
     // Saves to a user-chosen folder (Android SAF) or share-as-save fallback.
     download: "下载",
     downloadFailed: "无法下载",
+    downloadFailedMessage: "下载失败，请重试",
+    downloadingTitle: "正在下载",
+    preparingDownload: "正在准备下载…",
     failed: "资源操作失败，请重试。",
     filename: "文件名",
     rename: "重命名",
@@ -55,6 +63,9 @@ const copy = {
     // Saves to a user-chosen folder (Android SAF) or share-as-save fallback.
     download: "Download",
     downloadFailed: "Unable to download",
+    downloadFailedMessage: "Download failed. Please try again.",
+    downloadingTitle: "Downloading",
+    preparingDownload: "Preparing download…",
     failed: "The resource action failed. Try again.",
     filename: "Filename",
     rename: "Rename",
@@ -75,6 +86,9 @@ const copy = {
     share: "共有",
     download: "ダウンロード",
     downloadFailed: "ダウンロードできません",
+    downloadFailedMessage: "ダウンロードに失敗しました。再試行してください。",
+    downloadingTitle: "ダウンロード中",
+    preparingDownload: "ダウンロードを準備しています…",
     failed: "リソース操作に失敗しました。再試行してください。",
     filename: "ファイル名",
     rename: "名前を変更",
@@ -84,6 +98,144 @@ const copy = {
     imageRenameTitle: "画像の名前を変更",
     save: "保存",
     syncedOnly: "リソースの同期が終わってから、名前の変更と削除ができます。",
+  },
+  pl: {
+    attachmentActions: "Działania na załączniku",
+    imageActions: "Działania na obrazie",
+    cancel: "Anuluj",
+    delete: "Usuń",
+    attachmentDeleteConfirm: "Załącznik zostanie trwale usunięty z magazynu i z tej notatki. Tej operacji nie można cofnąć.",
+    attachmentDeleteTitle: "Usuń załącznik",
+    share: "Udostępnij",
+    download: "Pobierz",
+    downloadFailed: "Nie można pobrać",
+    downloadFailedMessage: "Pobieranie nie powiodło się. Spróbuj ponownie.",
+    downloadingTitle: "Pobieranie",
+    preparingDownload: "Przygotowywanie pobierania…",
+    failed: "Działanie na zasobie nie powiodło się. Spróbuj ponownie.",
+    filename: "Nazwa pliku",
+    rename: "Zmień nazwę",
+    attachmentRenameTitle: "Zmień nazwę załącznika",
+    imageDeleteConfirm: "Obraz zostanie trwale usunięty z magazynu i z tej notatki. Tej operacji nie można cofnąć.",
+    imageDeleteTitle: "Usuń obraz",
+    imageRenameTitle: "Zmień nazwę obrazu",
+    save: "Zapisz",
+    syncedOnly: "Zmiana nazwy i usuwanie będą dostępne po zsynchronizowaniu zasobu.",
+  },
+  ru: {
+    attachmentActions: "Действия с вложением",
+    imageActions: "Действия с изображением",
+    cancel: "Отмена",
+    delete: "Удалить",
+    attachmentDeleteConfirm: "Вложение будет безвозвратно удалено из хранилища и этой заметки. Это действие нельзя отменить.",
+    attachmentDeleteTitle: "Удалить вложение",
+    share: "Поделиться",
+    download: "Скачать",
+    downloadFailed: "Не удалось скачать",
+    downloadFailedMessage: "Не удалось загрузить файл. Попробуйте еще раз.",
+    downloadingTitle: "Загрузка",
+    preparingDownload: "Подготовка к загрузке…",
+    failed: "Не удалось выполнить действие с ресурсом. Попробуйте снова.",
+    filename: "Имя файла",
+    rename: "Переименовать",
+    attachmentRenameTitle: "Переименовать вложение",
+    imageDeleteConfirm: "Изображение будет безвозвратно удалено из хранилища и этой заметки. Это действие нельзя отменить.",
+    imageDeleteTitle: "Удалить изображение",
+    imageRenameTitle: "Переименовать изображение",
+    save: "Сохранить",
+    syncedOnly: "Переименование и удаление будут доступны после синхронизации ресурса.",
+  },
+  "zh-TW": {
+    attachmentActions: "附件操作",
+    imageActions: "圖片操作",
+    cancel: "取消",
+    delete: "刪除",
+    attachmentDeleteConfirm: "附件會從儲存空間和當前筆記中永久刪除，此操作無法撤銷。",
+    attachmentDeleteTitle: "刪除附件",
+    share: "分享",
+    download: "下載",
+    downloadFailed: "無法下載",
+    downloadFailedMessage: "下載失敗，請重試",
+    downloadingTitle: "正在下載",
+    preparingDownload: "正在準備下載…",
+    failed: "資源操作失敗，請重試。",
+    filename: "檔案名稱",
+    rename: "重新命名",
+    attachmentRenameTitle: "重新命名附件",
+    imageDeleteConfirm: "圖片會從儲存空間和當前筆記中永久刪除，此操作無法撤銷。",
+    imageDeleteTitle: "刪除圖片",
+    imageRenameTitle: "重新命名圖片",
+    save: "儲存",
+    syncedOnly: "資源同步完成後才能重新命名或刪除。",
+  },
+  es: {
+    attachmentActions: "Acciones del archivo adjunto",
+    imageActions: "Acciones de la imagen",
+    cancel: "Cancelar",
+    delete: "Eliminar",
+    attachmentDeleteConfirm: "El archivo adjunto se eliminará permanentemente del almacenamiento y de esta nota. Esta acción no se puede deshacer.",
+    attachmentDeleteTitle: "Eliminar archivo adjunto",
+    share: "Compartir",
+    download: "Descargar",
+    downloadFailed: "No se puede descargar",
+    downloadFailedMessage: "Error al descargar. Inténtalo de nuevo.",
+    downloadingTitle: "Descargando",
+    preparingDownload: "Preparando descarga…",
+    failed: "Error al realizar la acción con el recurso. Inténtelo de nuevo.",
+    filename: "Nombre de archivo",
+    rename: "Renombrar",
+    attachmentRenameTitle: "Renombrar archivo adjunto",
+    imageDeleteConfirm: "La imagen se eliminará permanentemente del almacenamiento y de esta nota. Esta acción no se puede deshacer.",
+    imageDeleteTitle: "Eliminar imagen",
+    imageRenameTitle: "Renombrar imagen",
+    save: "Guardar",
+    syncedOnly: "Renombrar y eliminar están disponibles después de sincronizar el recurso.",
+  },
+  de: {
+    attachmentActions: "Anhang-Aktionen",
+    imageActions: "Bild-Aktionen",
+    cancel: "Abbrechen",
+    delete: "Löschen",
+    attachmentDeleteConfirm: "Der Anhang wird dauerhaft aus dem Speicher und dieser Notiz entfernt. Dies kann nicht rückgängig gemacht werden.",
+    attachmentDeleteTitle: "Anhang löschen",
+    share: "Teilen",
+    download: "Herunterladen",
+    downloadFailed: "Herunterladen fehlgeschlagen",
+    downloadFailedMessage: "Download fehlgeschlagen. Bitte erneut versuchen.",
+    downloadingTitle: "Wird heruntergeladen",
+    preparingDownload: "Download wird vorbereitet…",
+    failed: "Ressourcenaktion fehlgeschlagen. Bitte versuchen Sie es erneut.",
+    filename: "Dateiname",
+    rename: "Umbenennen",
+    attachmentRenameTitle: "Anhang umbenennen",
+    imageDeleteConfirm: "Das Bild wird dauerhaft aus dem Speicher und dieser Notiz entfernt. Dies kann nicht rückgängig gemacht werden.",
+    imageDeleteTitle: "Bild löschen",
+    imageRenameTitle: "Bild umbenennen",
+    save: "Speichern",
+    syncedOnly: "Umbenennen und Löschen sind nach der Synchronisierung der Ressource verfügbar.",
+  },
+  fr: {
+    attachmentActions: "Actions sur la pièce jointe",
+    imageActions: "Actions sur l'image",
+    cancel: "Annuler",
+    delete: "Supprimer",
+    attachmentDeleteConfirm: "La pièce jointe sera définitivement supprimée de l'espace de stockage et de cette note. Cette action est irréversible.",
+    attachmentDeleteTitle: "Supprimer la pièce jointe",
+    share: "Partager",
+    download: "Télécharger",
+    downloadFailed: "Impossible de télécharger",
+    downloadFailedMessage: "Échec du téléchargement. Veuillez réessayer.",
+    downloadingTitle: "Téléchargement",
+    preparingDownload: "Préparation du téléchargement…",
+    failed: "L'action sur la ressource a échoué. Veuillez réessayer.",
+    filename: "Nom du fichier",
+    rename: "Renommer",
+    attachmentRenameTitle: "Renommer la pièce jointe",
+    imageDeleteConfirm: "L'image sera définitivement supprimée de l'espace de stockage et de cette note. Cette action est irréversible.",
+    imageDeleteTitle: "Supprimer l'image",
+    imageRenameTitle: "Renommer l'image",
+    save: "Enregistrer",
+    syncedOnly: "Le renommage et la suppression ne sont disponibles qu'après la synchronisation de la ressource.",
   },
 } as const;
 
@@ -107,7 +259,7 @@ export const MobileAttachmentCard = ({
   return (
     <View style={[styles.card, dark && styles.cardDark]}>
       <Pressable
-        accessibilityHint={resolvedLocale !== "zh-CN" ? "Opens the system share sheet for this attachment" : "打开系统分享面板分享此附件"}
+        accessibilityHint={getMobileCatalog(resolvedLocale).mobile.resources.shareAttachmentHint}
         accessibilityLabel={target.filename}
         accessibilityRole="button"
         disabled={busy}
@@ -130,7 +282,7 @@ export const MobileAttachmentCard = ({
         </View>
       </Pressable>
       <Pressable
-        accessibilityLabel={resolvedLocale !== "zh-CN" ? "Attachment actions" : "附件操作"}
+        accessibilityLabel={getMobileCatalog(resolvedLocale).mobile.resources.attachmentActions}
         accessibilityRole="button"
         disabled={busy}
         onPress={onActions}
@@ -153,16 +305,22 @@ export const MobileResourceActions = ({
 }: MobileResourceActionsProps) => {
   const { resolvedLocale } = useMobileLocale();
   const labels = copy[resolvedLocale];
-  const [mode, setMode] = useState<"actions" | "rename">("actions");
+  const [mode, setMode] = useState<"actions" | "rename" | "downloading">("actions");
   const [filename, setFilename] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<MobileResourceDownloadProgress | null>(null);
+  const cancelDownloadRef = useRef<(() => Promise<void>) | null>(null);
+  const modalDismissedRef = useRef(false);
 
   useEffect(() => {
     if (!target) return;
     setMode("actions");
     setFilename(target.filename);
     setError(null);
+    setDownloadProgress(null);
+    cancelDownloadRef.current = null;
+    modalDismissedRef.current = false;
   }, [target]);
 
   if (!target) return null;
@@ -172,6 +330,15 @@ export const MobileResourceActions = ({
   const deleteTitle = isImage ? labels.imageDeleteTitle : labels.attachmentDeleteTitle;
   const deleteConfirm = isImage ? labels.imageDeleteConfirm : labels.attachmentDeleteConfirm;
   const renameTitle = isImage ? labels.imageRenameTitle : labels.attachmentRenameTitle;
+  const sheetTitle = mode === "rename"
+    ? renameTitle
+    : mode === "downloading"
+      ? labels.downloadingTitle
+      : actionsTitle;
+
+  const cancelActiveDownload = () => {
+    void cancelDownloadRef.current?.();
+  };
 
   const run = async (action: () => Promise<void>, closeAfter = true) => {
     setPending(true);
@@ -183,7 +350,7 @@ export const MobileResourceActions = ({
       if (actionError instanceof MobileResourceCancelledError) {
         return;
       }
-      setError(actionError instanceof Error ? actionError.message : labels.failed);
+      setError(formatMobileResourceErrorMessage(actionError, labels.failed));
     } finally {
       setPending(false);
     }
@@ -191,27 +358,64 @@ export const MobileResourceActions = ({
 
   /**
    * Share / download open Android system UI (share sheet or SAF folder picker).
-   * Dismiss our Modal first so the activity-result channel is free — otherwise SAF
-   * often never appears and the tap looks like a dead button.
+   * Keep the Modal open while downloading so progress and cancel stay visible, then
+   * dismiss it right before opening system UI so Android's activity-result channel is free.
    */
   const runSystemUiAction = async (
-    action: (current: MobileResourceTarget) => Promise<void>,
+    action: (current: MobileResourceTarget, hooks: MobileResourceTransferHooks) => Promise<void>,
     failureTitle: string
   ) => {
     const current = target;
     if (!current || pending) return;
-    onClose();
+    setPending(true);
+    setError(null);
+    setDownloadProgress(null);
+    cancelDownloadRef.current = null;
+    modalDismissedRef.current = false;
+
+    const dismissBeforeSystemUi = async () => {
+      if (modalDismissedRef.current) return;
+      modalDismissedRef.current = true;
+      onClose();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    };
+
     try {
-      await new Promise((resolve) => setTimeout(resolve, 120));
-      await action(current);
+      await action(current, {
+        onProgress: (progress) => {
+          setMode("downloading");
+          setDownloadProgress(progress);
+        },
+        onRegisterCancel: (cancel) => {
+          cancelDownloadRef.current = cancel;
+          if (cancel) {
+            setMode("downloading");
+          }
+        },
+        beforeSystemUi: dismissBeforeSystemUi,
+      });
+      if (!modalDismissedRef.current) {
+        onClose();
+      }
     } catch (actionError) {
       if (actionError instanceof MobileResourceCancelledError) {
+        if (!modalDismissedRef.current) {
+          setMode("actions");
+          setDownloadProgress(null);
+        }
         return;
       }
+      if (!modalDismissedRef.current) {
+        onClose();
+      }
       Alert.alert(
-        failureTitle,
-        actionError instanceof Error ? actionError.message : labels.failed
+        actionError instanceof MobileResourceDownloadError ? labels.downloadFailed : failureTitle,
+        formatMobileResourceErrorMessage(actionError, labels.downloadFailedMessage)
       );
+    } finally {
+      cancelDownloadRef.current = null;
+      setPending(false);
+      setDownloadProgress(null);
     }
   };
 
@@ -222,17 +426,36 @@ export const MobileResourceActions = ({
     ]);
   };
 
+  const progressFraction = downloadProgress?.progress;
+  const progressPercent = typeof progressFraction === "number" ? Math.round(progressFraction * 100) : null;
+  const progressText = downloadProgress?.totalBytes
+    ? `${progressPercent ?? 0}% · ${formatMobileAttachmentCacheSize(downloadProgress.bytesWritten)} / ${formatMobileAttachmentCacheSize(downloadProgress.totalBytes)}`
+    : downloadProgress && downloadProgress.bytesWritten > 0
+      ? formatMobileAttachmentCacheSize(downloadProgress.bytesWritten)
+      : labels.preparingDownload;
+
   return (
-    <Modal animationType="fade" onRequestClose={pending ? undefined : onClose} transparent visible>
+    <Modal
+      animationType="fade"
+      onRequestClose={mode === "downloading" ? cancelActiveDownload : pending ? undefined : onClose}
+      transparent
+      visible
+    >
       <Pressable disabled={pending} onPress={onClose} style={styles.backdrop}>
         <Pressable style={styles.sheet}>
           <View style={styles.handle} />
           <View style={styles.sheetHeader}>
             <View style={styles.sheetHeaderText}>
-              <Text style={styles.sheetTitle}>{mode === "rename" ? renameTitle : actionsTitle}</Text>
+              <Text style={styles.sheetTitle}>{sheetTitle}</Text>
               <Text numberOfLines={1} style={styles.sheetSubtitle}>{target.filename}</Text>
             </View>
-            <Pressable accessibilityLabel={labels.cancel} accessibilityRole="button" disabled={pending} onPress={onClose} style={styles.closeButton}>
+            <Pressable
+              accessibilityLabel={labels.cancel}
+              accessibilityRole="button"
+              disabled={pending && mode !== "downloading"}
+              onPress={mode === "downloading" ? cancelActiveDownload : onClose}
+              style={styles.closeButton}
+            >
               <X color="#475569" size={19} />
             </Pressable>
           </View>
@@ -242,19 +465,39 @@ export const MobileResourceActions = ({
               <ResourceActionRow
                 icon={<Share2 color="#0f172a" size={19} />}
                 label={labels.share}
-                onPress={() => void runSystemUiAction((current) => onDownload(current), labels.failed)}
+                onPress={() => void runSystemUiAction((current, hooks) => onDownload(current, hooks), labels.failed)}
                 pending={pending}
               />
               <ResourceActionRow
                 icon={<Download color="#0f172a" size={19} />}
                 label={labels.download}
-                onPress={() => void runSystemUiAction((current) => onSaveAs(current), labels.downloadFailed)}
+                onPress={() => void runSystemUiAction((current, hooks) => onSaveAs(current, hooks), labels.downloadFailed)}
                 pending={pending}
               />
               <ResourceActionRow disabled={!canMutate} icon={<Pencil color={canMutate ? "#0f172a" : "#94a3b8"} size={19} />} label={labels.rename} onPress={() => setMode("rename")} pending={pending} />
               <View style={styles.divider} />
               <ResourceActionRow danger disabled={!canMutate} icon={<Trash2 color={canMutate ? "#be123c" : "#94a3b8"} size={19} />} label={labels.delete} onPress={confirmDelete} pending={pending} />
               {!canMutate ? <Text style={styles.hint}>{labels.syncedOnly}</Text> : null}
+            </View>
+          ) : mode === "downloading" ? (
+            <View style={styles.downloadPanel}>
+              <View style={styles.progressTrack}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    { width: progressPercent !== null ? `${Math.max(4, progressPercent)}%` : "35%" },
+                  ]}
+                />
+              </View>
+              <View style={styles.downloadMetaRow}>
+                <ActivityIndicator color="#059669" size="small" />
+                <Text style={styles.downloadMetaText}>{progressText}</Text>
+              </View>
+              <View style={styles.formButtons}>
+                <Pressable accessibilityRole="button" onPress={cancelActiveDownload} style={styles.secondaryButton}>
+                  <Text style={styles.secondaryButtonText}>{labels.cancel}</Text>
+                </Pressable>
+              </View>
             </View>
           ) : (
             <View style={styles.renameForm}>
@@ -328,6 +571,9 @@ const styles = StyleSheet.create({
   dangerText: { color: "#be123c" },
   disabled: { opacity: 0.45 },
   divider: { backgroundColor: "#e2e8f0", height: 1, marginVertical: 4 },
+  downloadMetaRow: { alignItems: "center", flexDirection: "row", gap: 8 },
+  downloadMetaText: { color: "#475569", flex: 1, fontSize: 13, fontWeight: "600" },
+  downloadPanel: { gap: 12, paddingTop: 18 },
   error: { color: "#be123c", fontSize: 13, marginTop: 10 },
   fileIcon: { alignItems: "center", backgroundColor: "#ecfdf5", borderRadius: 10, height: 42, justifyContent: "center", width: 42 },
   fileIconDark: { backgroundColor: "#134e4a" },
@@ -343,6 +589,8 @@ const styles = StyleSheet.create({
   moreButton: { alignItems: "center", alignSelf: "stretch", justifyContent: "center", minWidth: 48 },
   primaryButton: { alignItems: "center", backgroundColor: "#059669", borderRadius: 9, justifyContent: "center", minHeight: 42, minWidth: 84, paddingHorizontal: 16 },
   primaryButtonText: { color: "#fff", fontSize: 14, fontWeight: "700" },
+  progressFill: { backgroundColor: "#059669", borderRadius: 999, height: "100%" },
+  progressTrack: { backgroundColor: "#e2e8f0", borderRadius: 999, height: 8, overflow: "hidden", width: "100%" },
   renameForm: { gap: 8, paddingTop: 14 },
   secondaryButton: { alignItems: "center", borderColor: "#cbd5e1", borderRadius: 9, borderWidth: 1, justifyContent: "center", minHeight: 42, minWidth: 84, paddingHorizontal: 16 },
   secondaryButtonText: { color: "#475569", fontSize: 14, fontWeight: "700" },

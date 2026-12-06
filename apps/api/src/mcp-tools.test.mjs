@@ -46,6 +46,14 @@ describe("MCP tool catalog", () => {
       destructiveHint: false,
       idempotentHint: true,
     });
+    expect(byName.get("create_infographic_memo")?.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+    });
+    expect(byName.get("create_infographic_memo")?.inputSchema.properties.template.enum).toContain("chart-pie-donut-plain-text");
+    expect(byName.get("create_poster_memo")?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
+    expect(COMPANION_MCP_TOOLS.some(tool => tool.name === "create_poster_memo")).toBe(true);
     expect(byName.get("create_diagram_memo")?.annotations).toMatchObject({
       readOnlyHint: false,
       destructiveHint: false,
@@ -66,6 +74,7 @@ describe("MCP tool catalog", () => {
     });
     expect(byName.get("create_diagram_memo")?.inputSchema.properties.nodes.items.properties.x).toBeUndefined();
     expect(byName.get("create_diagram_memo")?.inputSchema.properties.nodes.items.properties.width).toBeUndefined();
+    expect(byName.get("create_diagram_memo")?.inputSchema.properties.edges.items.properties.id).toBeUndefined();
     expect(byName.get("get_diagram")?.annotations).toMatchObject({
       readOnlyHint: true,
       destructiveHint: false,
@@ -98,6 +107,8 @@ describe("MCP tool catalog", () => {
     });
     expect(byName.get("update_diagram")?.inputSchema.properties.operations.items.oneOf).toBeUndefined();
     expect(byName.get("update_diagram")?.inputSchema.properties.operations.items.properties.op.const).toBeUndefined();
+    expect(byName.get("update_diagram")?.inputSchema.properties.operations.items.properties.edge.properties.id)
+      .toEqual({ type: "string", minLength: 1, maxLength: 100 });
     expect(byName.get("rename_notebook")?.annotations).toMatchObject({
       readOnlyHint: false,
       destructiveHint: false,

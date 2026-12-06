@@ -1,4 +1,5 @@
 import {
+  resolveResourceUploadMimeType,
   JsonBackupResourceMetadataSchema,
   type JsonBackupResource,
   type Resource,
@@ -16,13 +17,14 @@ import {
   MAX_ATTACHMENT_UPLOAD_BYTES,
   MAX_IMAGE_UPLOAD_BYTES,
   normalizeFilename,
+  validateRestoredResourceMimeType,
   validateAttachmentUpload,
   validateImageUpload,
 } from "./resource-service";
 import { getWorkspaceId } from "./request-auth";
 import type { BlobUploadedPart } from "./storage-contract";
 
-export const RESOURCE_UPLOAD_PART_BYTES = 8 * 1024 * 1024;
+export const RESOURCE_UPLOAD_PART_BYTES = 5 * 1024 * 1024;
 export const RESOURCE_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type ResourceUploadRow = {
@@ -103,11 +105,37 @@ export const getResourceUpload = (
    FROM resource_uploads WHERE id = ? AND workspace_id = ?`,
 ).bind(uploadId, getWorkspaceId(context)).first<ResourceUploadRow>();
 
+export const getResourceUploadStatus = async (
+  context: AppContext,
+  uploadId: string,
+) => {
+  const upload = assertActiveUpload(await getResourceUpload(context, uploadId));
+  const rows = await context.env.storage.db.prepare(
+    `SELECT part_number, byte_size FROM resource_upload_parts
+     WHERE upload_id = ? ORDER BY part_number ASC`,
+  ).bind(upload.id).all<Pick<ResourceUploadPartRow, "part_number" | "byte_size">>();
+
+  const uploadedPartNumbers = rows.results.map((part) => part.part_number);
+  const uploadedBytes = rows.results.reduce((sum, part) => sum + part.byte_size, 0);
+  return {
+    id: upload.id,
+    resourceId: upload.resource_id,
+    memoId: upload.memo_id,
+    partSize: upload.part_size,
+    partCount: upload.part_count,
+    byteSize: upload.byte_size,
+    expiresAt: upload.expires_at,
+    uploadedPartNumbers,
+    uploadedBytes,
+  };
+};
+
 export const initiateResourceUpload = async (
   context: AppContext,
   input: { memoId: string; filename: string; mimeType: string; byteSize: number },
 ) => {
   await cleanupExpiredResourceUploads(context);
+  input = { ...input, mimeType: resolveResourceUploadMimeType(input.filename, input.mimeType) };
   const kind = SUPPORTED_IMAGE_MIME_TYPES.has(input.mimeType) ? "image" : "attachment";
   if (kind === "image") validateImageUpload(input.mimeType, input.byteSize);
   else validateAttachmentUpload(input.byteSize);
@@ -183,6 +211,8 @@ export const initiateResourceRestoreUpload = async (
   if (!Number.isSafeInteger(metadata.byteSize) || metadata.byteSize <= 0 || metadata.byteSize > maxBytes) {
     throw new AppError("upload_too_large", "Backup resource size is invalid.", 413);
   }
+  const mimeType = metadata.mimeType?.trim() || "application/octet-stream";
+  validateRestoredResourceMimeType(metadata.kind, metadata.mimeType ?? mimeType, metadata.byteSize);
 
   const workspaceId = getWorkspaceId(context);
   const memo = await context.env.storage.db.prepare(
@@ -205,7 +235,6 @@ export const initiateResourceRestoreUpload = async (
 
   const uploadId = createId("upload");
   const filename = normalizeFilename(metadata.filename || "") || `${metadata.kind}-${metadata.id}`;
-  const mimeType = metadata.mimeType?.trim() || "application/octet-stream";
   const objectKey = `workspaces/${workspaceId}/restores/${metadata.memoId}/${metadata.id}/${Date.now()}-${filename}`;
   const destination = await resolveObjectStorage(context.env);
   const multipart = await destination.store.createMultipartUpload(
@@ -298,11 +327,7 @@ export const uploadResourcePart = async (
   return { partNumber: part.partNumber, byteSize };
 };
 
-const completeRestoredResourceUpload = async (
-  context: AppContext,
-  upload: ResourceUploadRow,
-  actor: AuditActor,
-): Promise<Resource> => {
+const parseRestoredResourceMetadata = (upload: ResourceUploadRow): JsonBackupResource => {
   let metadataInput: unknown;
   try {
     metadataInput = JSON.parse(upload.restore_metadata_json ?? "null");
@@ -314,6 +339,18 @@ const completeRestoredResourceUpload = async (
     throw new AppError("invalid_restore_resource", "Restore resource metadata is invalid.", 400);
   }
   const metadata = parsed.data as JsonBackupResource;
+  validateRestoredResourceMimeType(
+    metadata.kind, metadata.mimeType ?? upload.mime_type, upload.byte_size,
+  );
+  return metadata;
+};
+
+const completeRestoredResourceUpload = async (
+  context: AppContext,
+  upload: ResourceUploadRow,
+  actor: AuditActor,
+  metadata: JsonBackupResource,
+): Promise<Resource> => {
   const originalMemo = metadata.originalMemoId
     ? await context.env.storage.db.prepare(
       "SELECT id FROM memos WHERE id = ? AND workspace_id = ? LIMIT 1",
@@ -428,12 +465,14 @@ export const completeResourceUpload = async (
     throw new AppError("upload_incomplete", "Resource upload size does not match the expected file size.", 409);
   }
 
+  // Revalidate sessions persisted by an older server before assembling any bytes.
+  const restoredMetadata = upload.restore_metadata_json ? parseRestoredResourceMetadata(upload) : null;
   const destination = await resolveObjectStorage(context.env, upload.storage_config_id);
   const multipart = destination.store.resumeMultipartUpload(upload.object_key, upload.provider_upload_id);
   await multipart.complete(parts);
 
-  if (upload.restore_metadata_json) {
-    return completeRestoredResourceUpload(context, upload, actor);
+  if (restoredMetadata) {
+    return completeRestoredResourceUpload(context, upload, actor, restoredMetadata);
   }
 
   const now = isoNow();

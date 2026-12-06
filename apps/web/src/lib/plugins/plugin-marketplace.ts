@@ -1,3 +1,5 @@
+import { createRequestCache } from "@/lib/request-cache";
+import { getConfiguredDesktopApiBaseUrl } from "@/lib/api";
 import { parseMarketplaceRegistry, type MarketplaceEntry, type MarketplaceRegistry } from "@edgeever/plugin-api";
 import {
   downloadGithubExtension,
@@ -13,7 +15,7 @@ export const loadPluginMarketplace = async (
   registryUrl = DEFAULT_PLUGIN_REGISTRY_URL,
   request: typeof fetch = window.fetch.bind(window),
   baseUrl = import.meta.env.BASE_URL,
-  locationHref = window.location.href,
+  locationHref = globalThis.window?.location?.href ?? "http://localhost/",
 ): Promise<MarketplaceRegistry> => {
   const url = resolveAppAssetUrl(registryUrl, baseUrl, locationHref);
   const response = await request(url, { cache: "no-store", credentials: "omit" });
@@ -24,6 +26,17 @@ export const loadPluginMarketplace = async (
 export interface ResolvedPluginMarketplace extends MarketplaceRegistry {
   resolutionErrors: Record<string, string>;
 }
+
+const withManifestMetadata = (
+  entry: MarketplaceEntry,
+  manifest: Awaited<ReturnType<typeof loadGithubInstallableManifest>>["manifest"],
+): MarketplaceEntry => ({
+  ...entry,
+  name: manifest.name,
+  description: manifest.description ?? entry.description,
+  author: manifest.author ?? entry.author,
+  locales: manifest.locales,
+});
 
 const resolveOfficialGithubEntry = async (
   entry: MarketplaceEntry,
@@ -39,7 +52,7 @@ const resolveOfficialGithubEntry = async (
     throw new Error("Official repository version is older than the marketplace verified version.");
   }
   if (live.manifest.version === entry.verification.version && entry.verification.checksums?.manifestJson) {
-    return entry;
+    return withManifestMetadata(entry, live.manifest);
   }
   const downloaded = await downloadGithubExtension(entry.distribution.repositoryUrl, request, downloadAssetBytes);
   if (downloaded.manifest.id !== entry.id) {
@@ -52,13 +65,13 @@ const resolveOfficialGithubEntry = async (
   if (downloaded.manifest.type === "plugin" && !downloaded.checksums.mainJs) {
     throw new Error("Official plugin release is missing a main.js checksum.");
   }
-  return {
+  return withManifestMetadata({
     ...entry,
     verification: {
       version: downloaded.manifest.version,
       checksums: downloaded.checksums,
     },
-  };
+  }, downloaded.manifest);
 };
 
 export const resolveOfficialPluginMarketplace = async (
@@ -80,12 +93,70 @@ export const resolveOfficialPluginMarketplace = async (
   return { ...registry, entries, resolutionErrors };
 };
 
-export const loadResolvedPluginMarketplace = async (
-  registryUrl = DEFAULT_PLUGIN_REGISTRY_URL,
-  request: typeof fetch = window.fetch.bind(window),
+interface MarketplaceCacheBucket {
+  cache: ReturnType<typeof createRequestCache<ResolvedPluginMarketplace>>;
+  lastResolved: Map<string, ResolvedPluginMarketplace>;
+}
+
+const defaultMarketplaceFetch: typeof fetch = (input, init) => window.fetch(input, init);
+const marketplaceCaches = new WeakMap<typeof fetch, Map<GithubAssetDownloader | undefined, MarketplaceCacheBucket>>();
+
+const getMarketplaceCacheKey = (registryUrl: string) => JSON.stringify([
+  resolveAppAssetUrl(registryUrl, import.meta.env.BASE_URL, globalThis.window?.location?.href ?? "http://localhost/"),
+  getConfiguredDesktopApiBaseUrl(),
+]);
+
+const getMarketplaceCacheBucket = (
+  request: typeof fetch,
   downloadAssetBytes?: GithubAssetDownloader,
-) => resolveOfficialPluginMarketplace(
-  await loadPluginMarketplace(registryUrl, request),
-  request,
-  downloadAssetBytes,
-);
+): MarketplaceCacheBucket => {
+  const cacheIdentity = request === defaultMarketplaceFetch ? window.fetch : request;
+  let caches = marketplaceCaches.get(cacheIdentity);
+  if (!caches) { caches = new Map(); marketplaceCaches.set(cacheIdentity, caches); }
+  let bucket = caches.get(downloadAssetBytes);
+  if (!bucket) {
+    bucket = {
+      cache: createRequestCache<ResolvedPluginMarketplace>({ ttlMs: 60_000 }),
+      lastResolved: new Map(),
+    };
+    caches.set(downloadAssetBytes, bucket);
+  }
+  return bucket;
+};
+
+export const peekResolvedPluginMarketplace = (
+  registryUrl = DEFAULT_PLUGIN_REGISTRY_URL,
+  request: typeof fetch = defaultMarketplaceFetch,
+  downloadAssetBytes?: GithubAssetDownloader,
+): ResolvedPluginMarketplace | null => {
+  const cacheIdentity = request === defaultMarketplaceFetch ? window.fetch : request;
+  const bucket = marketplaceCaches.get(cacheIdentity)?.get(downloadAssetBytes);
+  if (!bucket) return null;
+  return bucket.lastResolved.get(getMarketplaceCacheKey(registryUrl)) ?? null;
+};
+
+export const loadResolvedPluginMarketplace = (
+  registryUrl = DEFAULT_PLUGIN_REGISTRY_URL,
+  request: typeof fetch = defaultMarketplaceFetch,
+  downloadAssetBytes?: GithubAssetDownloader,
+  force = false,
+) => {
+  const bucket = getMarketplaceCacheBucket(request, downloadAssetBytes);
+  const key = getMarketplaceCacheKey(registryUrl);
+  return bucket.cache(key, async () => {
+    const result = await resolveOfficialPluginMarketplace(await loadPluginMarketplace(registryUrl, request), request, downloadAssetBytes);
+    // Do not retain failures as successful stale marketplace resolutions.
+    if (Object.keys(result.resolutionErrors).length > 0) {
+      throw new MarketplaceResolutionError(result);
+    }
+    bucket.lastResolved.set(key, result);
+    return result;
+  }, force).catch(error => {
+    if (error instanceof MarketplaceResolutionError) return error.result;
+    throw error;
+  });
+};
+
+class MarketplaceResolutionError extends Error {
+  constructor(readonly result: ResolvedPluginMarketplace) { super("Plugin marketplace resolution incomplete"); }
+}

@@ -7,6 +7,7 @@ import {
   getPluginCatalogRepositoryUrl,
   getPluginCatalogSourceKey,
   getPluginCatalogVersion,
+  sortPluginCatalogItems,
 } from "./plugin-catalog.ts";
 
 const marketplaceEntry = (overrides = {}) => ({
@@ -94,6 +95,10 @@ describe("plugin catalog items", () => {
 
     expect(getPluginCatalogSourceKey(official)).toBe("official");
     expect(getPluginCatalogSourceKey(community)).toBe("verified");
+    expect(getPluginCatalogSourceKey({
+      id: "listed",
+      marketplaceEntry: marketplaceEntry({ id: "com.example.tasks", publisher: undefined, listing: "community" }),
+    })).toBe("community");
     expect(getPluginCatalogSourceKey(github)).toBe("github");
   });
 
@@ -129,5 +134,62 @@ describe("plugin catalog items", () => {
     expect(getPluginCatalogDescription(item)).toBe("Installed copy");
     expect(getPluginCatalogVersion(item)).toBe("0.5.3");
     expect(getPluginCatalogRepositoryUrl(item)).toBe("https://github.com/tianma-if/edgeever-ai-rss");
+  });
+
+  test("uses localized metadata from the installed manifest or marketplace with language fallback", () => {
+    const item = {
+      id: "org.edgeever.plugins.ai-rss",
+      marketplaceEntry: marketplaceEntry({
+        locales: {
+          "zh-CN": { name: "EdgeEver AI 订阅", description: "市场中文说明" },
+          ja: { description: "マーケット説明" },
+        },
+      }),
+      extension: extension({
+        manifest: {
+          locales: {
+            zh: { description: "插件中文说明" },
+          },
+        },
+      }),
+    };
+
+    expect(getPluginCatalogName(item, "zh-CN")).toBe("EdgeEver AI 订阅");
+    expect(getPluginCatalogDescription(item, "zh-CN")).toBe("插件中文说明");
+    expect(getPluginCatalogDescription(item, "ja-JP")).toBe("マーケット説明");
+    expect(getPluginCatalogDescription(item, "fr-FR")).toBe("Installed RSS digest");
+  });
+
+  test("sorts catalog items by downloads or latest update while preserving order on ties and missing stats", () => {
+    const items = [
+      { id: "plugin.alpha" },
+      { id: "plugin.beta" },
+      { id: "plugin.gamma" },
+      { id: "plugin.delta" },
+    ];
+    const stats = {
+      "plugin.alpha": { downloads: 0, updatedAt: "2026-11-01T00:00:00.000Z" },
+      "plugin.beta": { downloads: 120, updatedAt: "2026-10-15T00:00:00.000Z" },
+      "plugin.gamma": { downloads: 500, updatedAt: "2026-11-28T00:00:00.000Z" },
+    };
+
+    expect(sortPluginCatalogItems(items, "default", stats).map((item) => item.id)).toEqual([
+      "plugin.alpha",
+      "plugin.beta",
+      "plugin.gamma",
+      "plugin.delta",
+    ]);
+    expect(sortPluginCatalogItems(items, "downloads", stats).map((item) => item.id)).toEqual([
+      "plugin.gamma",
+      "plugin.beta",
+      "plugin.alpha",
+      "plugin.delta",
+    ]);
+    expect(sortPluginCatalogItems(items, "updated", stats).map((item) => item.id)).toEqual([
+      "plugin.gamma",
+      "plugin.alpha",
+      "plugin.beta",
+      "plugin.delta",
+    ]);
   });
 });
